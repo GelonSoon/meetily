@@ -17,8 +17,48 @@ pub struct SpeechSegment {
     pub confidence: f32,
 }
 
+/// One short history per source. Drop it at each speech boundary so a new
+/// turn never replays words already delivered on that channel.
+#[derive(Default)]
+struct SpeechLeadIn {
+    recent: VecDeque<f32>,
+    prefix: Vec<f32>,
+}
+
+impl SpeechLeadIn {
+    fn remember(&mut self, frame: &[f32]) {
+        const CAPACITY: usize = 3 * VAD_SAMPLE_RATE as usize;
+        self.recent.extend(frame);
+        let excess = self.recent.len().saturating_sub(CAPACITY);
+        self.recent.drain(..excess);
+    }
+
+    fn start(&mut self, cursor: usize, onset: usize) {
+        // The detector already retains 300 ms. Add up to 1700 ms before that.
+        let end = self.recent.len().saturating_sub(cursor.saturating_sub(onset));
+        let start = end.saturating_sub(1700 * 16);
+        self.prefix = self.recent.range(start..end).copied().collect();
+        self.recent.clear();
+    }
+
+    fn prepend(&mut self, segment: &mut SpeechSegment) {
+        // An idle input often has no preceding speech. Keep just a short margin
+        // around audible samples so timestamps do not jump into preceding silence.
+        let first = self.prefix.iter().position(|s| s.abs() > 0.003);
+        if let Some(first) = first {
+            let offset = first.saturating_sub(1600);
+            self.prefix.drain(..offset);
+            segment.start_timestamp_ms -= self.prefix.len() as f64 / 16.0;
+            self.prefix.append(&mut segment.samples);
+            segment.samples = std::mem::take(&mut self.prefix);
+        }
+        self.prefix.clear();
+    }
+}
+
 /// Processes audio in 30ms chunks but returns complete speech segments
 pub struct ContinuousVadProcessor {
+    lead_in: Option<SpeechLeadIn>,
     session: VadSession,
     chunk_size: usize,
     sample_rate: u32,
@@ -74,6 +114,7 @@ impl ContinuousVadProcessor {
 
         Ok(Self {
             session,
+            lead_in: None,
             chunk_size: vad_chunk_size,
             sample_rate: input_sample_rate, // Store input rate for resampling ratio in resample_to_16k()
             buffer: Vec::with_capacity(vad_chunk_size * 2),
@@ -85,6 +126,21 @@ impl ContinuousVadProcessor {
             last_logged_state: false,
             large_speech_buffer_warned: false,
         })
+    }
+
+    /// Keep extra context only for live, independently gated audio sources.
+    /// Increasing Silero's own padding beyond the pause threshold can make its
+    /// next utterance refer to samples it already discarded.
+    pub(crate) fn with_lead_in(mut self) -> Self {
+        self.lead_in = Some(SpeechLeadIn::default());
+        self
+    }
+
+    fn finish_segment(&mut self, mut segment: SpeechSegment) {
+        if let Some(history) = &mut self.lead_in {
+            history.prepend(&mut segment);
+        }
+        self.speech_segments.push_back(segment);
     }
 
     /// Process incoming audio samples and return any complete speech segments
@@ -221,7 +277,7 @@ impl ContinuousVadProcessor {
                 confidence: 0.8, // Estimated confidence for forced end
             };
 
-            self.speech_segments.push_back(segment);
+            self.finish_segment(segment);
             self.current_speech.clear();
             self.in_speech = false;
         }
@@ -242,6 +298,18 @@ impl ContinuousVadProcessor {
         }
 
         let transitions = self.session.process(chunk).context("VAD processing failed")?;
+        if !self.in_speech {
+            if let Some(history) = &mut self.lead_in {
+                history.remember(chunk);
+                // Silero retains the idle source indefinitely unless explicitly trimmed.
+                // Keep its short, internal pre-roll intact during tentative speech.
+                if self.session.current_silence_duration() > Duration::from_secs(3)
+                    && self.processed_samples % (self.chunk_size * 100) == 0
+                {
+                    self.session.trim_start_silence();
+                }
+            }
+        }
 
 
         // Handle VAD transitions
@@ -264,6 +332,9 @@ impl ContinuousVadProcessor {
                     // surfaced once per recording, on the final segment — which landed at
                     // ~2x the file duration and sorted to the end of the transcript.
                     self.speech_start_sample = timestamp_ms * VAD_SAMPLE_RATE as usize / 1000;
+                    if let Some(history) = &mut self.lead_in {
+                        history.start(self.processed_samples + chunk.len(), self.speech_start_sample);
+                    }
                     self.current_speech.clear();
                 }
                 VadTransition::SpeechEnd { start_timestamp_ms, end_timestamp_ms, samples } => {
@@ -289,7 +360,7 @@ impl ContinuousVadProcessor {
                             confidence: 0.9, // VAD confidence
                         };
 
-                        self.speech_segments.push_back(segment);
+                        self.finish_segment(segment);
 
                     }
 

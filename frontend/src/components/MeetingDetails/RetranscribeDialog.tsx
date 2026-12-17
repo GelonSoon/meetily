@@ -27,6 +27,7 @@ import Analytics from '@/lib/analytics';
 interface RetranscribeDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  hasSources?: boolean;
   meetingId: string;
   meetingFolderPath: string | null;
   onComplete?: () => void;
@@ -56,6 +57,7 @@ export function RetranscribeDialog({
   onOpenChange,
   meetingId,
   meetingFolderPath,
+  hasSources,
   onComplete,
 }: RetranscribeDialogProps) {
   const { selectedLanguage, transcriptModelConfig } = useConfig();
@@ -299,7 +301,9 @@ export function RetranscribeDialog({
               ? progress?.message || 'Processing audio...'
               : error
                 ? 'An error occurred during retranscription'
-                : 'Re-process the audio with different language settings'}
+                : hasSources
+                  ? 'This recording contains mixed audio. Retranscribing replaces the current transcript and removes microphone and system labels.'
+                  : 'Re-process the audio with different language settings'}
           </DialogDescription>
         </DialogHeader>
 

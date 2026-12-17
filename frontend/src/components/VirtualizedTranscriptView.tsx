@@ -8,6 +8,7 @@ import { ConfidenceIndicator } from "./ConfidenceIndicator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { RecordingStatusBar } from "./RecordingStatusBar";
 import { motion, AnimatePresence } from "framer-motion";
+import { reviewText, sourceLabel } from "@/lib/transcript-review";
 import { TranscriptSegmentData } from "@/types";
 
 export interface VirtualizedTranscriptViewProps {
@@ -67,6 +68,7 @@ function cleanStopWords(text: string): string {
 const TranscriptSegment = memo(function TranscriptSegment({
     id,
     timestamp,
+    speaker,
     text,
     confidence,
     isStreaming,
@@ -74,12 +76,15 @@ const TranscriptSegment = memo(function TranscriptSegment({
 }: {
     id: string;
     timestamp: number;
+    speaker?: TranscriptSegmentData["speaker"];
     text: string;
     confidence?: number;
     isStreaming: boolean;
     showConfidence: boolean;
 }) {
-    const displayText = cleanStopWords(text) || (text.trim() === '' ? '[Silence]' : text);
+    const label = sourceLabel({ speaker, text });
+    const reviewed = isStreaming ? text : reviewText({ speaker, text });
+    const displayText = cleanStopWords(reviewed) || (reviewed.trim() === '' ? '[Silence]' : reviewed);
 
     return (
         <div id={`segment-${id}`} className="mb-3">
@@ -96,13 +101,28 @@ const TranscriptSegment = memo(function TranscriptSegment({
                         )}
                     </TooltipContent>
                 </Tooltip>
-                <div className="flex-1">
+                <div className="flex-1 min-w-0">
+                    {label && (
+                        <span className={speaker === 'mic'
+                            ? 'inline-block mb-1 rounded bg-teal-50 px-1.5 text-xs font-medium text-teal-800'
+                            : 'inline-block mb-1 rounded bg-blue-50 px-1.5 text-xs font-medium text-blue-800'}>
+                            {label}
+                        </span>
+                    )}
                     {isStreaming ? (
                         <div className="bg-gray-100 border border-gray-200 rounded-lg px-3 py-2">
                             <p className="text-base text-gray-800 leading-relaxed">{displayText}</p>
                         </div>
                     ) : (
                         <p className="text-base text-gray-800 leading-relaxed">{displayText}</p>
+                    )}
+                    {reviewed !== text && (
+                        <details className="mt-1 text-xs text-gray-600">
+                            <summary className="cursor-pointer text-gray-500">
+                                {/[\u3400-\u9fff]/.test(text) ? '术语已校正 · 查看原文' : 'Term corrected · Show original'}
+                            </summary>
+                            <p className="py-1 leading-relaxed break-words">{text}</p>
+                        </details>
                     )}
                 </div>
             </div>
@@ -292,6 +312,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                     <TranscriptSegment
                                         id={segment.id}
                                         timestamp={segment.timestamp}
+                                        speaker={segment.speaker}
                                         text={getDisplayText(segment)}
                                         confidence={segment.confidence}
                                         isStreaming={isStreaming}
@@ -348,6 +369,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                     <TranscriptSegment
                                         id={segment.id}
                                         timestamp={segment.timestamp}
+                                        speaker={segment.speaker}
                                         text={getDisplayText(segment)}
                                         confidence={segment.confidence}
                                         isStreaming={isStreaming}

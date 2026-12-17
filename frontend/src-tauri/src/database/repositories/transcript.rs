@@ -47,8 +47,8 @@ impl TranscriptsRepository {
         for segment in transcripts {
             let transcript_id = format!("transcript-{}", Uuid::new_v4());
             let result = sqlx::query(
-                "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)"
+                "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
             )
             .bind(&transcript_id)
             .bind(&meeting_id)
@@ -57,6 +57,7 @@ impl TranscriptsRepository {
             .bind(segment.audio_start_time)
             .bind(segment.audio_end_time)
             .bind(segment.duration)
+            .bind(&segment.speaker)
             .execute(&mut *transaction)
             .await;
 
@@ -139,5 +140,33 @@ impl TranscriptsRepository {
             }
             None => transcript.chars().take(200).collect(), // Fallback to the start of the transcript
         }
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+    use crate::database::repositories::meeting::MeetingsRepository;
+
+    #[tokio::test]
+    async fn source_survives_full_and_paginated_reads() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let turn = |start, speaker: Option<&str>| TranscriptSegment {
+            id: String::new(), speaker: speaker.map(str::to_owned), text: "sample".into(),
+            timestamp: "00:00:01".into(), audio_start_time: Some(start),
+            audio_end_time: Some(start + 2.), duration: Some(2.),
+        };
+        let id = TranscriptsRepository::save_transcript(&pool, "Demo",
+            &[turn(2., Some("mic")), turn(1., Some("system")), turn(3., None)], None
+        ).await.unwrap();
+        let details = MeetingsRepository::get_meeting(&pool, &id).await.unwrap().unwrap();
+        assert_eq!(details.transcripts[0].speaker.as_deref(), Some("system"));
+        let (page, total) = MeetingsRepository::get_meeting_transcripts_paginated(&pool, &id, 2, 1)
+            .await.unwrap();
+        assert_eq!(total, 3);
+        assert_eq!(page[0].speaker.as_deref(), Some("mic"));
+        assert_eq!(page[1].speaker, None);
     }
 }

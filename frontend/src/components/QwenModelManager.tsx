@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { PHRASE_KEY, readPhrases, parsePhrases } from '@/lib/transcript-review';
 import type { RawModelInfo } from '@/hooks/useTranscriptionModels';
 import { Button } from './ui/button';
 
@@ -17,8 +18,13 @@ export function QwenModelManager({ selectedModel, onSelect }: Props) {
   const [model, setModel] = useState<RawModelInfo | null>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [phrases, setPhrases] = useState('');
+  const [saved, setSaved] = useState(phrases);
 
   useEffect(() => {
+    const initial = readPhrases();
+    setPhrases(initial);
+    setSaved(initial);
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
@@ -78,13 +84,35 @@ export function QwenModelManager({ selectedModel, onSelect }: Props) {
       </div>
       <p className="text-sm text-gray-600">
         {model === null ? 'Requires macOS on Apple Silicon.' :
-          'Transcribes on this Mac. Supports Mandarin, Cantonese and multilingual audio. The model unloads when the recording or file finishes.'}
+          'Live transcripts label microphone and system audio separately. One local model unloads when the recording or file finishes.'}
       </p>
       {model && !ready && (
         <p className="text-xs text-gray-600" role="status">
           {installing ? 'Preparing the MLX runtime and verifying model files. This may take several minutes.' :
             'Requires uv. Setup installs an isolated Python runtime and downloads about 1.31 GB of model files from Hugging Face. Audio stays on this Mac.'}
         </p>
+      )}
+      {ready && (
+        <details className="text-xs text-gray-600">
+          <summary className="cursor-pointer font-medium">Transcript corrections · 术语校正</summary>
+          <p className="my-2">Use a specific phrase of at least 3 characters on the left. One rule per line, up to 40.
+            Applies locally to labelled transcripts, copies and new summaries. Original words are preserved.</p>
+          <textarea className="w-full rounded-md border p-2 text-sm" rows={3} maxLength={5000}
+            aria-label="Transcript correction phrases" placeholder="上报时间类型 => 上报事件类型"
+            value={phrases} onChange={event => setPhrases(event.currentTarget.value)} />
+          <Button variant="outline" size="sm" disabled={saved === phrases} onClick={() => {
+            const count = phrases.split('\n').filter(line => line.trim()).length;
+            if (parsePhrases(phrases).length !== count) {
+              setError('Check for repeated phrases or invalid rules. Use 3–60 characters => 1–60 characters.');
+              return;
+            }
+            try {
+              localStorage.setItem(PHRASE_KEY, phrases);
+              setSaved(phrases);
+              setError('');
+            } catch { setError('Could not save local corrections.'); }
+          }}>{saved === phrases ? 'Saved' : 'Save phrases'}</Button>
+        </details>
       )}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
     </div>

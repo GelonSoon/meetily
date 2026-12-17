@@ -5,6 +5,7 @@
  * Provides functionality to detect, preview, and recover meetings from IndexedDB.
  */
 
+import { audioSource } from '@/lib/transcript-review';
 import { useState, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { indexedDBService, MeetingMetadata, StoredTranscript } from '@/services/indexedDBService';
@@ -165,6 +166,7 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
       const formattedTranscripts = transcripts.map((t, index) => ({
         id: t.id?.toString() || `${Date.now()}-${index}`,
         text: t.text,
+        speaker: audioSource(t.source),
         timestamp: t.timestamp,
         sequence_id: t.sequenceId || index,
         chunk_start_time: (t as any).chunk_start_time,

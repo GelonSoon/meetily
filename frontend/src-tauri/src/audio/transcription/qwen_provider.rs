@@ -404,4 +404,71 @@ for i in range(2):
             .unwrap()
             .success());
     }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[tokio::test]
+    #[ignore = "requires the local MLX runtime and a synthetic 48 kHz stereo speech WAV"]
+    async fn live_dual_source_smoke() {
+        use crate::audio::{
+            decoder::decode_audio_file,
+            device_detection::InputDeviceKind::Unknown,
+            pipeline::AudioPipeline,
+            recording_state::{AudioChunk, DeviceType, RecordingState},
+        };
+        use tokio::sync::mpsc::unbounded_channel;
+        let dir = PathBuf::from(std::env::var_os("QWEN_TEST_DIR").unwrap());
+        let file = PathBuf::from(std::env::var_os("QWEN_TEST_DUAL_WAV").unwrap());
+        let wav = decode_audio_file(&file).unwrap();
+        assert_eq!((wav.sample_rate, wav.channels), (48_000, 2));
+        let (input, receiver) = unbounded_channel();
+        let (sender, mut speech) = unbounded_channel();
+        let pipeline = AudioPipeline::new(
+            receiver,
+            sender,
+            RecordingState::new(),
+            true,
+            48000,
+            "test-mic".into(),
+            Unknown,
+            "test-system".into(),
+            Unknown,
+        )
+        .unwrap();
+        for (id, samples) in wav.samples.chunks(960).enumerate() {
+            for (index, role) in [DeviceType::Microphone, DeviceType::System]
+                .into_iter()
+                .enumerate()
+            {
+                input
+                    .send(AudioChunk {
+                        data: samples.iter().skip(index).step_by(2).copied().collect(),
+                        sample_rate: 48000,
+                        timestamp: id as f64 / 100.,
+                        chunk_id: id as u64,
+                        device_type: role,
+                    })
+                    .unwrap();
+            }
+        }
+        drop(input);
+        pipeline.run().await.unwrap();
+        let mut session = Session::start(worker(&dir)).await.unwrap();
+        let mut turns = Vec::new();
+        while let Some(chunk) = speech.recv().await {
+            assert_eq!(chunk.sample_rate, 16000);
+            let text = session.infer(&chunk.data, None).await.unwrap();
+            if !text.is_empty() {
+                turns.push((
+                    chunk.timestamp,
+                    chunk.device_type == DeviceType::Microphone,
+                    text,
+                ));
+            }
+        }
+        assert!(turns.iter().any(|t| t.1) && turns.iter().any(|t| !t.1));
+        turns.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some(path) = std::env::var_os("QWEN_TEST_DUAL_OUTPUT") {
+            std::fs::write(path, serde_json::to_vec(&turns).unwrap()).unwrap();
+        }
+    }
 }

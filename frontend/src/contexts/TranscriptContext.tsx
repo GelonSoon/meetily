@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode, MutableRefObject } from 'react';
+import { audioSource, formatTurn } from '@/lib/transcript-review';
 import { Transcript, TranscriptUpdate } from '@/types';
 import { toast } from 'sonner';
 import { useRecordingState } from './RecordingStateContext';
@@ -306,6 +307,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
           const newTranscript: Transcript = {
             id: `${Date.now()}-${transcriptCounter++}`,
             text: update.text,
+            speaker: audioSource(update.source),
             timestamp: update.timestamp,
             sequence_id: update.sequence_id,
             chunk_start_time: update.chunk_start_time,
@@ -375,6 +377,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
           const formattedTranscripts: Transcript[] = history.map((segment: any) => ({
             id: segment.id,
             text: segment.text,
+            speaker: audioSource(segment.speaker),
             timestamp: segment.display_time, // Use display_time for UI
             sequence_id: segment.sequence_id,
             chunk_start_time: segment.audio_start_time,
@@ -416,6 +419,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
     const newTranscript: Transcript = {
       id: update.sequence_id ? update.sequence_id.toString() : Date.now().toString(),
       text: update.text,
+      speaker: audioSource(update.source),
       timestamp: update.timestamp,
       sequence_id: update.sequence_id || 0,
       chunk_start_time: update.chunk_start_time,
@@ -431,7 +435,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
 
       // Check if this transcript already exists
       const exists = prev.some(
-        t => t.text === update.text && t.timestamp === update.timestamp
+        t => t.text === update.text && t.timestamp === update.timestamp && t.speaker === newTranscript.speaker
       );
       if (exists) {
         console.log('🚫 Duplicate transcript detected, skipping:', update.text.substring(0, 30) + '...');
@@ -440,7 +444,8 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
 
       // Add new transcript and sort by sequence_id to maintain order
       const updated = [...prev, newTranscript];
-      const sorted = updated.sort((a, b) => (a.sequence_id || 0) - (b.sequence_id || 0));
+      const sorted = updated.sort((a, b) =>
+        (a.audio_start_time ?? 0) - (b.audio_start_time ?? 0) || (a.sequence_id ?? 0) - (b.sequence_id ?? 0));
 
       console.log('✅ Added new transcript. New count:', sorted.length);
       console.log('📝 Latest transcript:', {
@@ -465,7 +470,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
     };
 
     const fullTranscript = transcripts
-      .map(t => `${formatTime(t.audio_start_time)} ${t.text}`)
+      .map(t => `${formatTime(t.audio_start_time)} ${formatTurn(t)}`)
       .join('\n');
     navigator.clipboard.writeText(fullTranscript);
 

@@ -3,8 +3,9 @@
 // Parallel transcription worker pool and chunk processing logic.
 
 use super::engine::TranscriptionEngine;
+use crate::audio::recording_saver::{TranscriptHistory, TranscriptSegment};
 use super::provider::TranscriptionError;
-use crate::audio::AudioChunk;
+use crate::audio::{AudioChunk, recording_state::DeviceType};
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -27,10 +28,6 @@ pub fn reset_speech_detected_flag() {
 /// Filters empty/whitespace-only text; no confidence gating is applied.
 fn should_emit_transcript(text: &str) -> bool {
     !text.trim().is_empty()
-}
-
-fn should_log_transcript_snippet(accepted_count: u64) -> bool {
-    accepted_count <= 5 || accepted_count % 25 == 0
 }
 
 #[derive(Default)]
@@ -174,6 +171,22 @@ pub struct TranscriptUpdate {
     pub duration: f64,          // Segment duration in seconds (e.g., 3.3)
 }
 
+impl From<TranscriptUpdate> for TranscriptSegment {
+    fn from(update: TranscriptUpdate) -> Self {
+        Self {
+            id: format!("seg_{}", update.sequence_id),
+            speaker: matches!(update.source.as_str(), "mic" | "system").then_some(update.source),
+            text: update.text,
+            audio_start_time: update.audio_start_time,
+            audio_end_time: update.audio_end_time,
+            duration: update.duration,
+            display_time: update.timestamp,
+            confidence: update.confidence,
+            sequence_id: update.sequence_id,
+        }
+    }
+}
+
 // NOTE: get_transcript_history and get_recording_meeting_name functions
 // have been moved to recording_commands.rs where they have access to RECORDING_MANAGER
 
@@ -181,11 +194,14 @@ pub struct TranscriptUpdate {
 pub fn start_transcription_task<R: Runtime>(
     app: AppHandle<R>,
     transcription_receiver: tokio::sync::mpsc::UnboundedReceiver<AudioChunk>,
+    config: crate::api::api::TranscriptConfig,
+    history: TranscriptHistory,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         info!("Starting transcription worker task");
 
-        let transcription_engine = match super::engine::get_or_init_transcription_engine(&app).await {
+        let separate = config.provider == super::qwen_provider::ID;
+        let transcription_engine = match super::engine::get_or_init_transcription_engine(&app, &config).await {
             Ok(engine) => engine,
             Err(e) => {
                 error!("Failed to initialize transcription engine");
@@ -212,6 +228,7 @@ pub fn start_transcription_task<R: Runtime>(
                 TranscriptionEngine::Parakeet(e) => TranscriptionEngine::Parakeet(e.clone()),
                 TranscriptionEngine::Provider(p) => TranscriptionEngine::Provider(p.clone()),
             };
+            let history = history.clone();
             let app_clone = app.clone();
             let work_receiver_clone = work_receiver.clone();
             let chunks_completed_clone = chunks_completed.clone();
@@ -232,6 +249,11 @@ pub fn start_transcription_task<R: Runtime>(
                         .max_queue_depth
                         .max(queued.saturating_sub(completed_before));
 
+                    let source = match (separate, &chunk.device_type) {
+                        (true, DeviceType::Microphone) => "mic",
+                        (true, DeviceType::System) => "system",
+                        _ => "Audio",
+                    };
                     let chunk_timestamp = chunk.timestamp;
                     let chunk_duration = chunk.data.len() as f64 / chunk.sample_rate as f64;
                     let processing_started = Instant::now();
@@ -272,7 +294,7 @@ pub fn start_transcription_task<R: Runtime>(
                                     let update = TranscriptUpdate {
                                         text: transcript,
                                         timestamp: format_current_timestamp(),
-                                        source: "Audio".to_string(),
+                                        source: source.to_string(),
                                         sequence_id,
                                         chunk_start_time: chunk_timestamp,
                                         is_partial,
@@ -284,16 +306,16 @@ pub fn start_transcription_task<R: Runtime>(
 
                                     if app_clone.emit("transcript-update", &update).is_ok() {
                                         stats.emitted += 1;
-                                        #[cfg(debug_assertions)]
-                                        if should_log_transcript_snippet(stats.emitted) {
-                                            debug!(
-                                                "accepted transcript result #{}: {}",
-                                                stats.emitted,
-                                                crate::utils::log_snippet(&update.text, 200)
-                                            );
-                                        }
                                     } else {
                                         stats.record_failure(WorkerFailureCategory::TranscriptUpdateEmit);
+                                    }
+                                    // Persist independently of webview delivery. Await the write
+                                    // so finalization never races a late segment on either lane.
+                                    let writer = history.clone();
+                                    if tokio::task::spawn_blocking(move || writer.append(update.into()))
+                                        .await.is_err()
+                                    {
+                                        warn!("Transcript history write failed");
                                     }
                                 } else {
                                     stats.empty += 1;
@@ -528,14 +550,7 @@ fn format_recording_time(seconds: f64) -> String {
         }
 
         #[test]
-        fn logging_worker_sampling_and_diagnostics_are_bounded() {
-            for accepted_count in [1, 2, 3, 4, 5, 25, 50] {
-                assert!(should_log_transcript_snippet(accepted_count));
-            }
-            for accepted_count in [6, 24, 26, 49] {
-                assert!(!should_log_transcript_snippet(accepted_count));
-            }
-
+        fn logging_worker_diagnostics_are_bounded() {
             let mut stats = WorkerLogStats::default();
             for category in [
                 WorkerFailureCategory::ModelNotLoaded,

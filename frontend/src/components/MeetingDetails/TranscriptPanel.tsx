@@ -59,6 +59,7 @@ export function TranscriptPanel({
       id: t.id,
       timestamp: t.audio_start_time ?? 0,
       endTime: t.audio_end_time,
+      speaker: t.speaker,
       text: t.text,
       confidence: t.confidence,
     }));
@@ -72,6 +73,7 @@ export function TranscriptPanel({
           transcriptCount={usePagination ? (totalCount ?? convertedSegments.length) : (transcripts?.length || 0)}
           onCopyTranscript={onCopyTranscript}
           onOpenMeetingFolder={onOpenMeetingFolder}
+          hasSources={convertedSegments.some(segment => !!segment.speaker)}
           meetingId={meetingId}
           meetingFolderPath={meetingFolderPath}
           onRefetchTranscripts={onRefetchTranscripts}

@@ -311,6 +311,22 @@ impl NoiseSuppressionProcessor {
         output
     }
 
+    /// Denoise complete 48 kHz mixer windows for recognition only. The model
+    /// expects i16-scale floats, whereas the mixer uses normalized floats.
+    pub(crate) fn denoise_window(&mut self, samples: &[f32]) -> Vec<f32> {
+        let mut result = Vec::with_capacity(samples.len());
+        for chunk in samples.chunks(DenoiseState::FRAME_SIZE) {
+            let mut input = [0.0; DenoiseState::FRAME_SIZE];
+            let mut output = [0.0; DenoiseState::FRAME_SIZE];
+            for (x, &s) in input.iter_mut().zip(chunk) {
+                *x = s.clamp(-1.0, 1.0) * 32767.0;
+            }
+            self.denoiser.process_frame(&mut output, &input);
+            result.extend(output[..chunk.len()].iter().map(|s| s / 32767.0));
+        }
+        result
+    }
+
     /// Get the number of buffered samples waiting for processing
     pub fn buffered_samples(&self) -> usize {
         self.frame_buffer.len()
