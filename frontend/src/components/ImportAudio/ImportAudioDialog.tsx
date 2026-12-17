@@ -35,7 +35,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useImportAudio, ImportResult } from '@/hooks/useImportAudio';
 import { useRouter } from 'next/navigation';
 import { useSidebar } from '../Sidebar/SidebarProvider';
-import { LANGUAGES } from '@/constants/languages';
+import { LANGUAGES, QWEN_LANGUAGES, qwenLanguage } from '@/constants/languages';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
 
 
@@ -169,13 +169,17 @@ export function ImportAudioDialog({
     const name = selectedModelKey.slice(colonIndex + 1);
     return availableModels.find((m) => m.provider === provider && m.name === name);
   }, [selectedModelKey, availableModels]);
+  const isQwenModel = selectedModel?.provider === 'qwen3Asr';
   const isParakeetModel = selectedModel?.provider === 'parakeet';
 
   useEffect(() => {
+    if (isQwenModel && qwenLanguage(selectedLang) !== selectedLang) {
+      setSelectedLang('auto');
+    }
     if (isParakeetModel && selectedLang !== 'auto') {
       setSelectedLang('auto');
     }
-  }, [isParakeetModel, selectedLang]);
+  }, [isParakeetModel, isQwenModel, selectedLang]);
 
   const handleSelectFile = async () => {
     const info = await selectFile();
@@ -354,7 +358,7 @@ export function ImportAudioDialog({
                               <SelectValue placeholder="Select language" />
                             </SelectTrigger>
                             <SelectContent className="max-h-60">
-                              {LANGUAGES.map((lang) => (
+                              {(isQwenModel ? QWEN_LANGUAGES : LANGUAGES).map((lang) => (
                                 <SelectItem key={lang.code} value={lang.code}>
                                   {lang.name}
                                 </SelectItem>
@@ -436,6 +440,11 @@ export function ImportAudioDialog({
           )}
         </div>
 
+        {!loadingModels && !isProcessing && !error && !selectedModelKey && (
+          <p className="text-sm text-amber-700" role="status">
+            Select an available transcription model or set one up in Settings → Transcription.
+          </p>
+        )}
         <DialogFooter>
           {!isProcessing && !error && (
             <>
@@ -445,7 +454,7 @@ export function ImportAudioDialog({
               <Button
                 onClick={handleStartImport}
                 className="bg-blue-600 hover:bg-blue-700"
-                disabled={!fileInfo}
+                disabled={!fileInfo || loadingModels || !selectedModelKey}
               >
                 <Upload className="h-4 w-4 mr-2" />
                 Import

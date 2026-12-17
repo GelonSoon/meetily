@@ -8,7 +8,7 @@ export interface RawModelInfo {
 }
 
 export interface ModelOption {
-  provider: 'whisper' | 'parakeet';
+  provider: 'whisper' | 'parakeet' | 'qwen3Asr';
   name: string;
   displayName: string;
   size_mb: number;
@@ -20,7 +20,7 @@ interface TranscriptModelConfig {
 }
 
 /**
- * Custom hook for fetching and managing transcription models (Whisper and Parakeet).
+ * Custom hook for fetching and managing transcription models (Whisper, Parakeet and Qwen3-ASR).
  *
  * This hook centralizes the model fetching logic that was previously duplicated
  * in ImportAudioDialog and RetranscribeDialog components.
@@ -77,6 +77,20 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
       console.error('Failed to fetch Parakeet models:', err);
     }
 
+    try {
+      const qwen = await invoke<RawModelInfo[]>('qwen_get_available_models');
+      for (const model of qwen) {
+        if (model.status === 'Available') {
+          allModels.push({
+            provider: 'qwen3Asr', name: model.name,
+            displayName: 'Qwen3-ASR 1.7B · MLX', size_mb: model.size_mb,
+          });
+        }
+      }
+    } catch (err) {
+      console.error('Failed to fetch Qwen3-ASR models:', err);
+    }
+
     setAvailableModels(allModels);
 
     // Set default model based on user's saved configuration
@@ -88,7 +102,7 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
     const configuredMatch = allModels.find(
       (m) =>
         (configuredProvider === 'localWhisper' && m.provider === 'whisper' && m.name === configuredModel) ||
-        (configuredProvider === 'parakeet' && m.provider === 'parakeet' && m.name === configuredModel)
+        (configuredProvider === m.provider && m.name === configuredModel)
     );
 
     // Only set default model if user hasn't manually selected one
@@ -96,7 +110,10 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
       if (configuredMatch) {
         // Use the configured model if available
         setSelectedModelKey(`${configuredMatch.provider}:${configuredMatch.name}`);
-      } else if (allModels.length > 0) {
+      } else if (configuredProvider === 'qwen3Asr' || !allModels.length) {
+        // Never silently substitute Whisper for an unavailable Qwen installation.
+        setSelectedModelKey('');
+      } else {
         // Fall back to first available model
         setSelectedModelKey(`${allModels[0].provider}:${allModels[0].name}`);
       }

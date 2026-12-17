@@ -20,7 +20,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
-import { LANGUAGES } from '@/constants/languages';
+import { LANGUAGES, QWEN_LANGUAGES, qwenLanguage } from '@/constants/languages';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
 import Analytics from '@/lib/analytics';
 
@@ -92,13 +92,17 @@ export function RetranscribeDialog({
     const name = selectedModelKey.slice(colonIndex + 1);
     return availableModels.find(m => m.provider === provider && m.name === name);
   }, [selectedModelKey, availableModels]);
+  const isQwenModel = selectedModelDetails?.provider === 'qwen3Asr';
   const isParakeetModel = selectedModelDetails?.provider === 'parakeet';
 
   useEffect(() => {
+    if (isQwenModel && qwenLanguage(selectedLang) !== selectedLang) {
+      setSelectedLang('auto');
+    }
     if (isParakeetModel && selectedLang !== 'auto') {
       setSelectedLang('auto');
     }
-  }, [isParakeetModel, selectedLang]);
+  }, [isParakeetModel, isQwenModel, selectedLang]);
 
   // Reset state only when dialog transitions from closed to open
   // This prevents re-initialization when config changes while dialog is already open
@@ -312,7 +316,7 @@ export function RetranscribeDialog({
                     <SelectValue placeholder="Select language" />
                   </SelectTrigger>
                   <SelectContent className="max-h-60">
-                    {LANGUAGES.map((lang) => (
+                    {(isQwenModel ? QWEN_LANGUAGES : LANGUAGES).map((lang) => (
                       <SelectItem key={lang.code} value={lang.code}>
                         {lang.name}
                       </SelectItem>
@@ -387,6 +391,11 @@ export function RetranscribeDialog({
           )}
         </div>
 
+        {!loadingModels && !isProcessing && !error && !selectedModelKey && (
+          <p className="text-sm text-amber-700" role="status">
+            Select an available transcription model or set one up in Settings → Transcription.
+          </p>
+        )}
         <DialogFooter>
           {!isProcessing && !error && (
             <>
@@ -396,7 +405,7 @@ export function RetranscribeDialog({
               <Button
                 onClick={handleStartRetranscription}
                 className="bg-blue-600 hover:bg-blue-700"
-                disabled={!meetingFolderPath}
+                disabled={!meetingFolderPath || loadingModels || !selectedModelKey}
               >
                 <RefreshCw className="h-4 w-4 mr-2" />
                 Start Retranscription

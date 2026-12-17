@@ -33,3 +33,12 @@ describe('transcription model readiness', () => {
     expect(hasDownloadingModel([{ status: { Downloading: { progress: 42 } } }])).toBeTrue();
   });
 });
+
+describe('local Qwen3-ASR', () => {
+  test('does not use a Whisper initializer or require a server', () => {
+    expect(getProviderCommands('qwen3Asr')).toEqual({
+      hasAvailableModels: 'qwen_has_available_models',
+      getAvailableModels: 'qwen_get_available_models',
+    });
+  });
+});

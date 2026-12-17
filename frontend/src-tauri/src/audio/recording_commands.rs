@@ -1047,6 +1047,8 @@ async fn stop_recording_for_session<R: Runtime>(
     };
 
     match config.as_deref() {
+        // The transcription task owns the Qwen worker and drops it after draining.
+        Some(transcription::qwen_provider::ID) => {}
         Some("parakeet") => {
             info!("🦜 Unloading Parakeet model...");
             let engine_clone = {

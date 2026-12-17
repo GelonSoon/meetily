@@ -38,3 +38,42 @@ export const LANGUAGES = [
   { code: 'bg', name: 'Bulgarian' },
   { code: 'lt', name: 'Lithuanian' },
 ];
+
+// Qwen supports recognition hints, but not Whisper's translation mode.
+export const QWEN_LANGUAGES = [
+  LANGUAGES[0],
+  { code: 'zh', name: 'Chinese' },
+  { code: 'en', name: 'English' },
+  { code: 'yue', name: 'Cantonese' },
+  { code: 'ar', name: 'Arabic' },
+  { code: 'de', name: 'German' },
+  { code: 'fr', name: 'French' },
+  { code: 'es', name: 'Spanish' },
+  { code: 'pt', name: 'Portuguese' },
+  { code: 'id', name: 'Indonesian' },
+  { code: 'it', name: 'Italian' },
+  { code: 'ko', name: 'Korean' },
+  { code: 'ru', name: 'Russian' },
+  { code: 'th', name: 'Thai' },
+  { code: 'vi', name: 'Vietnamese' },
+  { code: 'ja', name: 'Japanese' },
+  { code: 'tr', name: 'Turkish' },
+  { code: 'hi', name: 'Hindi' },
+  { code: 'ms', name: 'Malay' },
+  { code: 'nl', name: 'Dutch' },
+  { code: 'sv', name: 'Swedish' },
+  { code: 'da', name: 'Danish' },
+  { code: 'fi', name: 'Finnish' },
+  { code: 'pl', name: 'Polish' },
+  { code: 'cs', name: 'Czech' },
+  { code: 'tl', name: 'Filipino' },
+  { code: 'fa', name: 'Persian' },
+  { code: 'el', name: 'Greek' },
+  { code: 'ro', name: 'Romanian' },
+  { code: 'hu', name: 'Hungarian' },
+  { code: 'mk', name: 'Macedonian' },
+];
+
+export function qwenLanguage(code: string) {
+  return QWEN_LANGUAGES.some(lang => lang.code === code) ? code : 'auto';
+}

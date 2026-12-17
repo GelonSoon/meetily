@@ -774,6 +774,10 @@ pub fn run() {
             whisper_engine::commands::whisper_download_model,
             whisper_engine::commands::whisper_cancel_download,
             whisper_engine::commands::whisper_delete_corrupted_model,
+            audio::transcription::qwen_provider::qwen_get_available_models,
+            audio::transcription::qwen_provider::qwen_has_available_models,
+            audio::transcription::qwen_provider::qwen_install,
+            audio::transcription::qwen_provider::qwen_cancel_install,
             // Parakeet engine commands
             parakeet_engine::commands::parakeet_init,
             parakeet_engine::commands::parakeet_get_available_models,

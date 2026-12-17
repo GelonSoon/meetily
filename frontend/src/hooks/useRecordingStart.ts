@@ -85,7 +85,7 @@ export function useRecordingStart(
       const commands = getProviderCommands(provider);
 
       if (commands) {
-        await invoke(commands.initialize);
+        if (commands.initialize) await invoke(commands.initialize);
         return await invoke<boolean>(commands.hasAvailableModels);
       }
 
